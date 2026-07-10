@@ -1,5 +1,5 @@
 (function () {
-  const OPEN_COMMAND = "_execute_browser_action";
+  const OPEN_COMMANDS = ["_execute_browser_action", "_execute_action"];
   const RECENTLY_CLOSED_LIMIT = 25;
   const RECENTLY_CLOSED_DISPLAY_LIMIT = 8;
   const POPUP_MAX_WIDTH = 800;
@@ -12,7 +12,15 @@
   const POPUP_MAX_SCALE = 1.3;
   const POPUP_DEFAULT_SCALE = 1;
   const NO_GROUP = -1;
-  const api = typeof browser === "undefined" ? null : browser;
+  const api = pickApi();
+
+  function pickApi() {
+    if (typeof browser !== "undefined" && browser.tabs) return browser;
+    // Chrome does not define `browser`; its MV3 chrome.* APIs return promises
+    // when no callback is passed, so they are call-compatible here.
+    if (typeof chrome !== "undefined" && chrome.tabs) return chrome;
+    return null;
+  }
   const isMock = !api || new URLSearchParams(location.search).has("mock");
   const popupSettingsDefaults = {
     popupWidth: POPUP_DEFAULT_WIDTH,
@@ -264,7 +272,13 @@
 
     try {
       const commands = await api.commands.getAll();
-      const command = commands.find((entry) => entry.name === OPEN_COMMAND);
+      const command = commands.find((entry) => OPEN_COMMANDS.includes(entry.name));
+      if (command && !command.shortcut) {
+        // Chrome leaves the command unbound when the suggested key is taken,
+        // so showing the manifest default here would be wrong.
+        els.shortcut.textContent = "";
+        return;
+      }
       els.shortcut.textContent = formatShortcutForHeader(command?.shortcut || fallback);
     } catch {
       els.shortcut.textContent = fallback;

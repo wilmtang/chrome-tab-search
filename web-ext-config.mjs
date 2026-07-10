@@ -3,6 +3,9 @@ export default {
   artifactsDir: "web-ext-artifacts",
   ignoreFiles: [
     "README.md",
+    "manifest.chrome.json",
+    "dist",
+    "dist/**",
     "node_modules/**",
     "package.json",
     "package-lock.json",

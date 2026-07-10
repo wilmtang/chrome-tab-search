@@ -1,5 +1,7 @@
 if (typeof browser === "undefined") {
-  var browser = {
+  // Chrome defines chrome.* (promise-based in MV3) instead of browser.*; the
+  // object literal below is only a mock for previewing this page in a plain tab.
+  var browser = typeof chrome !== "undefined" && chrome.storage ? chrome : {
     commands: {
       async getAll() {
         return [{ name: "_execute_browser_action", shortcut: "Command+MacCtrl+A" }];
@@ -31,6 +33,13 @@ if (typeof browser === "undefined") {
     }
   };
 }
+
+// Chrome's commands API has no update/reset — shortcuts there can only be
+// changed by the user at chrome://extensions/shortcuts.
+const canEditShortcuts = typeof browser.commands?.update === "function";
+// The popup-open command is "_execute_browser_action" in MV2 (Firefox) and
+// "_execute_action" in MV3 (Chrome).
+const openCommandAliases = ["_execute_browser_action", "_execute_action"];
 
 const POPUP_WIDTH_MIN = 280;
 const POPUP_WIDTH_MAX = 800;
@@ -182,7 +191,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   class ShortcutItem {
     constructor(element, commandData) {
       this.element = element;
-      this.commandName = element.dataset.command;
+      this.commandName = commandData?.name || element.dataset.command;
       this.defaultShortcut = commandData?.shortcut || "";
       this.currentShortcut = "";
       this.isRecording = false;
@@ -196,8 +205,20 @@ document.addEventListener("DOMContentLoaded", async () => {
       this.clearButton = element.querySelector(".btn-clear");
       this.validationMessage = element.querySelector(".validation-msg");
 
-      this.initEvents();
+      if (canEditShortcuts) {
+        this.initEvents();
+      } else {
+        this.setReadOnly();
+      }
       this.load();
+    }
+
+    setReadOnly() {
+      this.input.readOnly = true;
+      this.input.placeholder = "Not set";
+      this.recordButton.style.display = "none";
+      this.resetButton.style.display = "none";
+      this.clearButton.style.display = "none";
     }
 
     async load() {
@@ -496,15 +517,31 @@ document.addEventListener("DOMContentLoaded", async () => {
   const commands = await browser.commands.getAll();
   document.querySelectorAll(".shortcut-item").forEach((element) => {
     const commandName = element.dataset.command;
-    new ShortcutItem(element, commands.find((command) => command.name === commandName));
+    const names = openCommandAliases.includes(commandName) ? openCommandAliases : [commandName];
+    new ShortcutItem(element, commands.find((command) => names.includes(command.name)));
   });
 
   new PopupAppearanceSettings();
 
   const shortcutManagerButton = document.getElementById("open-shortcut-settings");
+
+  if (!canEditShortcuts) {
+    shortcutManagerButton.textContent = "Open Chrome Shortcut Settings";
+    document.querySelector(".header-description").textContent =
+      "Chrome manages extension shortcuts itself, so the key can't be edited here. " +
+      "Suggested default: Alt + Shift + A (applied at install time if the combination is free).";
+    document.querySelector(".shortcut-description").textContent =
+      "To change or set the shortcut, use the button below or open chrome://extensions/shortcuts.";
+  }
+
   shortcutManagerButton.addEventListener("click", async () => {
     if (browser.commands.openShortcutSettings) {
       await browser.commands.openShortcutSettings();
+      return;
+    }
+
+    if (!canEditShortcuts && browser.tabs?.create) {
+      await browser.tabs.create({ url: "chrome://extensions/shortcuts" });
       return;
     }
 

@@ -45,7 +45,39 @@ The shortcut opens the same popup as the toolbar button. Change it from the exte
 
 Firefox does not let extensions override reserved browser shortcuts. In particular, `Cmd + Shift + A` is already owned by Firefox on macOS, so this extension cannot claim it. The default shortcut is `Cmd + Ctrl + A` on macOS and `Ctrl + Alt + A` on Windows/Linux.
 
+On Chrome the suggested default is `Alt + Shift + A` (Chrome forbids `Ctrl + Alt` combinations, and `Ctrl/Cmd + Shift + A` is taken by Chrome's own Tab Search). Chrome applies the suggested key only at install time and only if it is free; after that, shortcuts can be changed exclusively at `chrome://extensions/shortcuts` — Chrome has no `commands.update()` API, so the in-options shortcut editor is Firefox-only and the options page shows a link to Chrome's shortcut settings instead.
+
+## Build Targets
+
+One shared codebase (`popup.*`, `options.*`, `icons/`) produces two separate extension packages. Only the manifest differs per browser; everything browser-specific in the code is detected at runtime.
+
+| | Firefox | Chrome |
+| --- | --- | --- |
+| Manifest | [`manifest.json`](manifest.json) (MV2) | [`manifest.chrome.json`](manifest.chrome.json) (MV3) |
+| Toolbar button | `browser_action` | `action` |
+| Popup-open command | `_execute_browser_action` | `_execute_action` |
+| Default shortcut | `Cmd + Ctrl + A` / `Ctrl + Alt + A` | `Alt + Shift + A` |
+| Build command | `npm run build` | `npm run build:chrome` |
+| Output | `web-ext-artifacts/*.zip` (AMO package) | `dist/chrome/` (unpacked) + `web-ext-artifacts/*-chrome.zip` (Web Store package) |
+
+The Firefox target stays on Manifest V2 deliberately: Mozilla still fully supports MV2, and moving to MV3 would rename the shortcut command, wiping existing users' customized shortcuts. Chrome no longer loads MV2 at all, so its target is MV3.
+
+How the builds are produced:
+
+- **Firefox** — `npm run build` runs `web-ext build` against the repository root, packaging `manifest.json` with the shared sources. `web-ext-config.mjs` excludes everything Chrome-specific (`manifest.chrome.json`, `dist/`) from the package, so the AMO artifact is unaffected by the Chrome target.
+- **Chrome** — `npm run build:chrome` runs [`scripts/build-chrome.js`](scripts/build-chrome.js), which copies the shared sources into `dist/chrome/`, renames `manifest.chrome.json` to `manifest.json` there, and zips the result into `web-ext-artifacts/`.
+
+How the shared code adapts at runtime (no build-time branching):
+
+- `popup.js` uses the `browser.*` API when it exists (Firefox) and falls back to `chrome.*` (promise-based in MV3) otherwise.
+- Both pages look the popup-open command up under either of its two names, since MV2 and MV3 name it differently.
+- `options.js` checks for `browser.commands.update`: present on Firefox, so the inline shortcut recorder is shown; absent on Chrome, so the recorder becomes read-only and the page links to `chrome://extensions/shortcuts` instead.
+
+When bumping the extension version, update it in **both** manifests.
+
 ## Local Testing
+
+### Firefox
 
 1. Open Firefox and go to `about:debugging`.
 2. Select **This Firefox**.
@@ -54,6 +86,15 @@ Firefox does not let extensions override reserved browser shortcuts. In particul
 5. Click the toolbar button or press the configured shortcut.
 
 Temporary add-ons are removed when Firefox restarts.
+
+### Chrome
+
+1. Run `npm run build:chrome`.
+2. Open `chrome://extensions` and enable **Developer mode**.
+3. Choose **Load unpacked** and select `dist/chrome`.
+4. Click the toolbar button or press `Alt + Shift + A`.
+
+Rerun `npm run build:chrome` and click the extension's reload button after changing sources. Note that current Chrome ignores the `--load-extension` command-line flag, so loading unpacked through the UI is the only way to test locally.
 
 ## Limitations
 
@@ -73,11 +114,14 @@ Add `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` to the `firefox-addons` GitHub Actions
 
 Listed AMO uploads use `--approval-timeout=0`, so CI submits the version and exits without waiting for Mozilla approval or downloading the signed `.xpi`. After approval, the signed file is available from the version page in Firefox Add-ons Developer Hub.
 
+Chrome has no CI pipeline yet: run `npm run build:chrome` and upload `web-ext-artifacts/chrome_tab_search-<version>-chrome.zip` to the Chrome Web Store Developer Dashboard manually. (Note: Web Store branding policy generally disallows "Chrome" in extension names, so the Chrome listing may need a different display name.)
+
 Local release checks:
 
 ```bash
 npm run lint
 npm run build
+npm run build:chrome
 ```
 
 ## Notes
